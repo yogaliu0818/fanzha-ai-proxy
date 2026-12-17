@@ -1,156 +1,70 @@
-# 🛡️ 国家反诈 AI 反向代理服务 (fanzha-ai-proxy)
+# 反詐中心模型 · 文字代理
 
-将“国家反诈AI”智能助手转换为标准 **OpenAI 兼容 API 接口** (`/v1/chat/completions`) 的高性能反向代理服务。
+將國家反詐 AI 轉換為 OpenAI 相容 API 的輕量級反向代理服務，支援串流輸出、多輪對話與自動憑證續期。
 
-完美支持流式 (SSE) 输出与非流式响应，可直接无缝接入 **NextChat**、**OneAPI / New API**、**LobeChat**、**Codex CLI** 等主流 AI 客户端及开发框架。
+**本專案僅供學習與技術研究使用，請勿用於任何非法用途，使用者須自行承擔相關風險與責任。**
 
----
+這是第三方 Python 代理，提供 Chat Completions 與 Responses 的部分文字介面。
+模型名稱固定為「反詐中心模型」，無法透過 model 參數切換底層模型。
 
-## 🌟 项目特性
+## 資料會送到哪裡
 
-- ⚡ **标准 OpenAI API**：完全兼容 `/v1/chat/completions` 与 `/v1/models` 规范。
-- 🌊 **流式 SSE 响应**：修复并完整支持首包 `role` 下发、增量 delta 传输及 `finish_reason: stop` 结束标识。
-- 🗝️ **灵活鉴权管理**：支持从请求头 `Authorization: Bearer <token>` 动态传参，也支持通过环境变量全局配置。
-- 🔄 **自动续期支持**：内置 Access Token + Refresh Token 刷新机制，长效维持会话状态（最长约 90 天免重新登录）。
-- 🧩 **多模态与 Prompt 兼容**：自动解析处理复杂的 `messages` 结构及多层数组类型 content。
+代理會把本次請求內的所有文字訊息（含 system、developer、instructions、歷史回答）
+送到 https://xzfzznt.gaj.sh.gov.cn 。請勿附上私人資料、密碼、金鑰或機密原始碼。
+本機不保存對話，無法保證上游的保存期限。只使用經授權的上游帳號。
+代理端金鑰只供本機驗證，請勿把上游憑證交給聊天客戶端。
 
----
+## 在 Windows 啟動
 
-## 🔑 令牌 (Token) 获取教程
+使用 Python 3.11 以上。下列命令在 D 槽執行，已經建立虛擬環境時可跳過安裝。
 
-> 提示：“国家反诈AI”后端基于 JWT 进行身份验证。代理服务需要 Access Token 访问接口，配置 Refresh Token 可支持自动长效续期。
-
-### 方法一：通过 ADB 提取本地数据库 (推荐 / 最稳定)
-
-应用采用 Uni-App 静态打包架构，登录状态持久化保存在手机应用私有 SQLite 数据库中。
-
-1. **开启调试**：手机开启开发者选项并启用 USB 调试，通过数据线连接电脑（终端运行 `adb devices` 确认设备已连接）。
-2. **定位数据库路径**：应用本地 SQLite 数据库位于 `/data/data/uni.app.UNIAD10B08/databases/DCStorage`。
-3. **提取数据库文件并查询**：
-   ```bash
-   # 导出数据库文件到 SD 卡并 pull 到电脑
-   adb shell "su -c 'cp /data/data/uni.app.UNIAD10B08/databases/DCStorage /sdcard/DCStorage'"
-   adb pull /sdcard/DCStorage ./DCStorage
-
-   # 使用 sqlite3 查询 user 记录
-   sqlite3 ./DCStorage "SELECT value FROM DC_AD10B08_storage WHERE key='user';"
-   ```
-4. **提取字段**：解密/解析返回的 JSON 内容，查找 `accessToken`（Access Token）与 `refreshToken`（Refresh Token）。
-
----
-
-### 方法二：通过 Chrome Webview 调试 (免 Root)
-
-1. 手机连电脑并开启 USB 调试。
-2. 手机打开“国家反诈AI”App 并进入 AI 对话界面。
-3. 电脑端打开 Chrome 浏览器，访问地址：
-   ```text
-   chrome://inspect/#devices
-   ```
-4. 在页面列表中找到 `uni.app.UNIAD10B08` 对应的 Webview 目标，点击 **inspect**。
-5. 在弹出的开发者工具中切换到 **Network (网络)** 标签页。
-6. 在 App 中发送任意一条消息，观察抓到的网络请求。
-7. 点击请求路径形如 `/api/ai/create_session` 或 `/api/ai/chat` 的接口，在 **Request Headers** 中找到：
-   ```text
-   Authorization: Bearer eyJhbGciOiJIUzI1...
-   ```
-8. 复制 `Bearer ` 后面的字符串，即为 Access Token。
-
----
-
-### 方法三：使用抓包工具 (Fiddler / Charles / Reqable / HTTPCanary)
-
-1. 开启抓包工具并配置目标域名过滤：`xzfzznt.gaj.sh.gov.cn`。
-2. 触发 AI 对话，截获 HTTP POST 请求。
-3. 复制 Header 中的 `Authorization` 字段。
-
----
-
-## 🚀 快速启动
-
-### 1. 安装依赖
-
-环境要求：Python 3.9+
-
-```bash
-git clone https://github.com/Mai-xiyu/fanzha-ai-proxy.git
-cd fanzha-ai-proxy
-pip install -r requirements.txt
-```
-
-### 2. 配置环境变量
-
-复制环境变量模板：
-
-```bash
-cp .env.example .env
-```
-
-编辑 `.env` 文件或直接在终端导出环境变量：
-
-**PowerShell (Windows)**:
 ```powershell
-$env:FANZHA_ACCESS_TOKEN="你的Access_Token"
-$env:FANZHA_REFRESH_TOKEN="你的Refresh_Token" # 可选
+Set-Location D:\CodexBuild\fanzha-ai-proxy
+$env:TEMP = $env:TMP = 'D:\CodexBuild\Temp'
+$env:PIP_CACHE_DIR = 'D:\CodexBuild\pip-cache'
+python -B -m venv .venv
+.\.venv\Scripts\python.exe -B -m pip install --no-compile --only-binary=:all: -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-**Bash / Zsh (Linux / macOS)**:
-```bash
-export FANZHA_ACCESS_TOKEN="你的Access_Token"
-export FANZHA_REFRESH_TOKEN="你的Refresh_Token" # 可选
+在本機編輯 .env，填入 PROXY_API_KEY 和 FANZHA_ACCESS_TOKEN。兩者必須不同。
+可使用 Python 的 secrets.token_urlsafe(32) 產生獨立的隨機代理金鑰。
+FANZHA_REFRESH_TOKEN 選填。系統環境變數優先於專案根目錄的 .env。
+不讀取 config.json。請保留預設本機位址，勿將服務直接公開到網際網路。
+
+```powershell
+.\.venv\Scripts\python.exe -B main.py
 ```
 
-### 3. 运行服务
+客戶端 Base URL 為 http://127.0.0.1:8088/v1 ，API Key 填代理金鑰。
+模型清單與生成介面都要求 Authorization 標頭，格式為 Bearer 加一個空格及代理金鑰。
+GET /health 僅表示本機服務正在運作，不會測試上游帳號。
 
-```bash
-python main.py
+## 支援範圍
+
+| 路徑 | 可用欄位 |
+|---|---|
+| GET /v1/models | 單一模型 |
+| POST /v1/chat/completions | messages、model、stream |
+| POST /v1/responses | input、instructions、model、stream、store=false |
+
+- messages 接受 system、developer、user、assistant，最後一則須為 user。input 也可直接傳字串。
+- 支援文字及文字片段陣列。客戶端須每次附上歷史。代理會把多則訊息編成一段帶角色的文字，無法保證原生系統指令優先權。
+- 不支援圖片、工具、previous_response_id、temperature、max_tokens 等參數，會回傳 400。需要這些功能的客戶端可能無法使用。
+- 上游未提供可驗證的 Token 計數。Chat 省略 usage，Responses 的 usage 為 null。不可據此估算帳單。
+- 請求上限 256 KiB、128 則訊息，組合後上限 32,000 字元。超限拒絕，不靜默截斷。
+- MAX_CONCURRENCY 預設 4，額滿回傳 429。TIMEOUT_SECONDS 預設 60，為 HTTP 各階段的逾時設定，並非整段回答的總時限。
+- 同一程序共用一組上游帳號與連線池。401 時最多續期並重試一次，已開始傳送回答就不重播。新憑證只存在記憶體，重啟後可能需更新 .env。
+- 首段文字前失敗會回傳 HTTP 錯誤。串流開始後失敗會發出 error 物件或 response.failed。若缺少結束事件，視為不完整回答。
+
+## 開發與測試
+
+main.py 負責啟動，app/config.py 讀取設定，routes.py 負責本機驗證與併發，
+conversation.py 驗證文字，client.py 處理上游請求和續期，streaming.py 組裝回應。
+修改時請讓兩種 API 共用上游流程。新增協定行為要包含成功和失敗測試。
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
-服务默认运行在 `http://127.0.0.1:8088`。
-
----
-
-## 💻 客户端调用示例
-
-### cURL
-
-```bash
-curl http://127.0.0.1:8088/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer 你的Access_Token" \
-  -d '{
-    "model": "国家反诈AI",
-    "messages": [
-      {"role": "user", "content": "收到自称公检法的电话要求转账，应该怎么做？"}
-    ],
-    "stream": true
-  }'
-```
-
-### Python (OpenAI SDK)
-
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://127.0.0.1:8088/v1",
-    api_key="你的Access_Token"  # 若已在服务端配置环境变量，此处可填任意非空字符串
-)
-
-response = client.chat.completions.create(
-    model="国家反诈AI",
-    messages=[{"role": "user", "content": "请简要说明常见的电信网络诈骗手段有哪些？"}],
-    stream=True
-)
-
-for chunk in response:
-    if chunk.choices[0].delta.content:
-        print(chunk.choices[0].delta.content, end="", flush=True)
-```
-
----
-
-## 📄 开源协议与声明
-
-- 本项目仅用于技术交流、学术研究与个人学习验证，请勿用于非法用途。
-- 本项目与官方应用无任何附属关系。
+測試使用 HTTPX MockTransport，不需要真實帳號，也不驗證上游是否仍沿用相同的回應格式。
