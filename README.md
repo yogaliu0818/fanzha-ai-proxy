@@ -1,70 +1,221 @@
-# 反詐中心模型 · 文字代理
+# Fanzha AI Proxy Enhanced
 
 將國家反詐 AI 轉換為 OpenAI 相容 API 的輕量級反向代理服務，支援串流輸出、多輪對話與自動憑證續期。
 
 **本專案僅供學習與技術研究使用，請勿用於任何非法用途，使用者須自行承擔相關風險與責任。**
 
-這是第三方 Python 代理，提供 Chat Completions 與 Responses 的部分文字介面。
-模型名稱固定為「反詐中心模型」，無法透過 model 參數切換底層模型。
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](requirements.txt)
+[![離線測試](https://img.shields.io/badge/tests-19%20offline-2563EB)](tests/test_proxy.py)
+[![GitHub Stars](https://img.shields.io/github/stars/yogaliu0818/fanzha-ai-proxy?style=flat)](https://github.com/yogaliu0818/fanzha-ai-proxy/stargazers)
 
-## 資料會送到哪裡
+[加強版改進](#加強版改進) · [快速部署](#快速部署) · [環境變數](#環境變數) · [API 範例](#api-範例) · [客戶端相容性](#客戶端相容性) · [常見問題](#常見問題)
 
-代理會把本次請求內的所有文字訊息（含 system、developer、instructions、歷史回答）
-送到 https://xzfzznt.gaj.sh.gov.cn 。請勿附上私人資料、密碼、金鑰或機密原始碼。
-本機不保存對話，無法保證上游的保存期限。只使用經授權的上游帳號。
-代理端金鑰只供本機驗證，請勿把上游憑證交給聊天客戶端。
+## 核心特色
 
-## 在 Windows 啟動
+- **兩種文字介面**　Chat Completions 和 Responses 都能一次取得完整回答，或透過 SSE 逐段接收。
+- **多輪對話**　客戶端附上歷史訊息，代理依角色與順序整理成同一段文字。每次請求各自獨立。
+- **分開管理金鑰**　客戶端只需本機代理金鑰。上游憑證由代理管理，遇到授權過期時可自動續期一次。
+- **辨識不完整回答**　收到第一段有效文字才開始串流。若上游提前斷線，客戶端會收到失敗訊號。
 
-使用 Python 3.11 以上。下列命令在 D 槽執行，已經建立虛擬環境時可跳過安裝。
+> [!IMPORTANT]
+> **本機執行仍會傳送資料。** 代理會把本次請求中的問題、歷史回答、系統與開發者指令送到 `xzfzznt.gaj.sh.gov.cn`。請勿傳送個資、密碼、API 金鑰或機密原始碼。代理不保存對話，無法確認上游的資料保存期限。
+
+## 加強版改進
+
+以下比較以[原版 3ebb428](https://github.com/lfzk550/fanzha-ai-proxy/blob/3ebb42813915bcd256894786637ef6568d3713e9/main.py)為準。
+
+| 情境 | 原版 | Enhanced |
+|---|---|---|
+| 選擇模型 | 列出三個名稱，指向同一上游 | 統一顯示 **反詐中心模型** |
+| 接入客戶端 | Chat Completions | 增加 Responses 文字介面 |
+| 接續前文 | 通常只取最後一則使用者訊息 | 傳送本次附上的完整文字歷史 |
+| 驗證請求 | 可直接傳入上游憑證 | 強制驗證獨立的代理金鑰 |
+| 憑證過期 | 續期後聊天仍可能沿用舊憑證 | 以新憑證重建會話，並行請求共用續期結果 |
+| 上游沒有回答 | 可能回傳固定問候語 | 回報錯誤，保留失敗原因代碼 |
+| 計算用量 | 把字元數當作 Token 數 | 用量不明時省略或回傳 `null` |
+| 多人同時請求 | 每次建立 HTTP 客戶端 | 共用連線池，可設定並發上限 |
+
+## 快速部署
+
+準備 Git、Python 3.11 以上版本及經授權的上游憑證。只想了解程式行為，可以直接執行[離線測試](#離線測試)，不必登入上游。
+
+### 1. 取得專案
+
+```sh
+git clone https://github.com/yogaliu0818/fanzha-ai-proxy.git
+cd fanzha-ai-proxy
+```
+
+已有本機副本時，直接進入專案目錄。以下命令都從該目錄執行。
+
+### 2. 安裝依賴並建立設定檔
+
+**Windows · PowerShell**
 
 ```powershell
-Set-Location D:\CodexBuild\fanzha-ai-proxy
-$env:TEMP = $env:TMP = 'D:\CodexBuild\Temp'
-$env:PIP_CACHE_DIR = 'D:\CodexBuild\pip-cache'
-python -B -m venv .venv
-.\.venv\Scripts\python.exe -B -m pip install --no-compile --only-binary=:all: -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-在本機編輯 .env，填入 PROXY_API_KEY 和 FANZHA_ACCESS_TOKEN。兩者必須不同。
-可使用 Python 的 secrets.token_urlsafe(32) 產生獨立的隨機代理金鑰。
-FANZHA_REFRESH_TOKEN 選填。系統環境變數優先於專案根目錄的 .env。
-不讀取 config.json。請保留預設本機位址，勿將服務直接公開到網際網路。
+**Linux / macOS · Bash 或 Zsh**
 
-```powershell
-.\.venv\Scripts\python.exe -B main.py
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
+chmod 600 .env
 ```
 
-客戶端 Base URL 為 http://127.0.0.1:8088/v1 ，API Key 填代理金鑰。
-模型清單與生成介面都要求 Authorization 標頭，格式為 Bearer 加一個空格及代理金鑰。
-GET /health 僅表示本機服務正在運作，不會測試上游帳號。
+### 3. 填入兩組不同的憑證
 
-## 支援範圍
+編輯專案根目錄的 `.env`。將自訂的隨機金鑰填入 `PROXY_API_KEY`，再將已獲授權的上游存取憑證填入 `FANZHA_ACCESS_TOKEN`。兩者都不可留白或包含空格。若要自動續期，另填 `FANZHA_REFRESH_TOKEN`。
 
-| 路徑 | 可用欄位 |
+### 4. 啟動與檢查
+
+| 平台 | 啟動命令 |
 |---|---|
-| GET /v1/models | 單一模型 |
-| POST /v1/chat/completions | messages、model、stream |
-| POST /v1/responses | input、instructions、model、stream、store=false |
+| Windows | `.\.venv\Scripts\python.exe main.py` |
+| Linux / macOS | `.venv/bin/python main.py` |
 
-- messages 接受 system、developer、user、assistant，最後一則須為 user。input 也可直接傳字串。
-- 支援文字及文字片段陣列。客戶端須每次附上歷史。代理會把多則訊息編成一段帶角色的文字，無法保證原生系統指令優先權。
-- 不支援圖片、工具、previous_response_id、temperature、max_tokens 等參數，會回傳 400。需要這些功能的客戶端可能無法使用。
-- 上游未提供可驗證的 Token 計數。Chat 省略 usage，Responses 的 usage 為 null。不可據此估算帳單。
-- 請求上限 256 KiB、128 則訊息，組合後上限 32,000 字元。超限拒絕，不靜默截斷。
-- MAX_CONCURRENCY 預設 4，額滿回傳 429。TIMEOUT_SECONDS 預設 60，為 HTTP 各階段的逾時設定，並非整段回答的總時限。
-- 同一程序共用一組上游帳號與連線池。401 時最多續期並重試一次，已開始傳送回答就不重播。新憑證只存在記憶體，重啟後可能需更新 .env。
-- 首段文字前失敗會回傳 HTTP 錯誤。串流開始後失敗會發出 error 物件或 response.failed。若缺少結束事件，視為不完整回答。
+開啟 [本機健康檢查](http://127.0.0.1:8088/health)，看到 `{"status":"ok"}` 表示代理正在執行。此步驟不會驗證上游憑證。按 **Ctrl+C** 停止服務。
 
-## 開發與測試
+## 環境變數
 
-main.py 負責啟動，app/config.py 讀取設定，routes.py 負責本機驗證與併發，
-conversation.py 驗證文字，client.py 處理上游請求和續期，streaming.py 組裝回應。
-修改時請讓兩種 API 共用上游流程。新增協定行為要包含成功和失敗測試。
+系統環境變數優先於 [`.env`](.env.example)。程式不讀取 `config.json`，修改設定後請重新啟動。
 
-```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+| 名稱 | 預設值 | 用途 |
+|---|---|---|
+| `PROXY_API_KEY` | 必填 | 客戶端連到代理時使用，必須與上游憑證不同 |
+| `FANZHA_ACCESS_TOKEN` | 必填 | 代理向上游發送請求時使用 |
+| `FANZHA_REFRESH_TOKEN` | 選填 | 在尚未輸出回答時，允許遇到上游 401 後續期並重試一次 |
+| `HOST` | `127.0.0.1` | 預設只接受本機連線，請勿直接公開服務 |
+| `PORT` | `8088` | 監聽埠，範圍 1–65535 |
+| `MAX_CONCURRENCY` | `4` | 每個程序可同時處理的生成請求數，範圍 1–64 |
+| `TIMEOUT_SECONDS` | `60` | HTTP 各階段的逾時秒數，範圍 1–600，整段回答可能更久 |
+
+## API 範例
+
+在另一個終端機設定 **`PROXY_API_KEY` 環境變數**，值須與代理一致。以下範例不會讀取伺服器的 `.env`，也不需要上游憑證。請依實際設定調整連接埠。
+
+### cURL · 取得模型清單
+
+在 Bash 或 Zsh 執行。這項請求可驗證本機金鑰，不會呼叫上游。
+
+```bash
+curl -fsS http://127.0.0.1:8088/v1/models \
+  -H "Authorization: Bearer $PROXY_API_KEY"
 ```
 
-測試使用 HTTPX MockTransport，不需要真實帳號，也不驗證上游是否仍沿用相同的回應格式。
+### Python · 接續上一輪對話
+
+使用專案虛擬環境中的 HTTPX。第二次提問時，客戶端要同時傳入先前的問答。
+
+```python
+import os
+import httpx
+
+response = httpx.post(
+    "http://127.0.0.1:8088/v1/chat/completions",
+    headers={"Authorization": "Bearer " + os.environ["PROXY_API_KEY"]},
+    json={
+        "model": "反詐中心模型",
+        "messages": [
+            {"role": "user", "content": "有人傳簡訊說包裹需要補繳運費。"},
+            {"role": "assistant", "content": "請先不要點開簡訊中的連結。"},
+            {"role": "user", "content": "那我要怎麼確認包裹狀態？"},
+        ],
+    },
+    timeout=90,
+)
+response.raise_for_status()
+print(response.json()["choices"][0]["message"]["content"])
+```
+
+### JavaScript · 使用 Responses
+
+儲存為 `example.mjs`，使用 Node.js 20 以上版本執行 `node example.mjs`。請勿將代理金鑰放進公開網頁。
+
+```javascript
+const response = await fetch("http://127.0.0.1:8088/v1/responses", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${process.env.PROXY_API_KEY}`,
+  },
+  body: JSON.stringify({
+    model: "反詐中心模型",
+    instructions: "請用繁體中文，以三點回答。",
+    input: "如何辨識假客服來電？",
+    store: false,
+  }),
+});
+const data = await response.json();
+if (!response.ok) throw new Error(data.error?.code ?? String(response.status));
+console.log(data.output[0].content[0].text);
+```
+
+### 串流輸出
+
+兩個生成端點都接受 `"stream": true`。只有收到成功結束訊號時，才把回答視為完整。
+
+| 介面 | 文字片段 | 完成 | 中途失敗 |
+|---|---|---|---|
+| Chat Completions | `choices[0].delta.content` | `[DONE]` | 含 `error` 的資料事件 |
+| Responses | `response.output_text.delta` 的 `delta` | `response.completed` | `response.failed` |
+
+## 客戶端相容性
+
+在支援自訂端點的客戶端填入 Base URL `http://127.0.0.1:8088/v1`、本機代理金鑰與模型名稱 `反詐中心模型`。若客戶端會自動加上 `/v1`，請只填到埠號。
+
+| 介面 | 可傳入的欄位 |
+|---|---|
+| `POST /v1/chat/completions` | `model`、`messages`、`stream` |
+| `POST /v1/responses` | `model`、`input`、`instructions`、`stream`、`store: false` |
+
+- **文字聊天** 支援字串與文字片段陣列。訊息角色可用 `system`、`developer`、`user`、`assistant`，最後一則須為 `user`。角色會轉成文字，上游未必遵循指令優先順序。
+- **功能限制** 圖片、工具呼叫、`previous_response_id`、`temperature`、`max_tokens` 等未支援欄位會觸發 HTTP 400。請先關閉客戶端自動附加的選項。
+- **驗證範圍** 本機 API 已以模擬上游測試。尚未驗證 Codex CLI、LobeChat、NextChat 或真實上游的端到端相容性。
+
+## 常見問題
+
+**為什麼健康檢查成功，聊天還是失敗？**
+
+`/health` 只檢查本機程序。先用上方 cURL 範例確認代理金鑰，再根據生成請求的 `error.code` 排查。
+
+| HTTP | 可能原因與處理方式 |
+|---|---|
+| 400 | 檢查欄位、模型名稱與訊息格式 |
+| 401 | 檢查客戶端的代理金鑰與 Bearer 標頭 |
+| 413 | 請求超過 256 KiB 或組合後超過 32,000 字元，請縮短歷史 |
+| 429 | `proxy_busy` 表示本機已滿，`upstream_rate_limited` 表示上游限流 |
+| 502 | 檢查上游授權、會話或回應格式。若為 `incomplete_stream`，表示缺少結束訊號 |
+| 504 | 上游逾時，稍後再試 |
+
+**為什麼重啟後還要更新憑證？**
+
+續期結果只保留在記憶體中。重啟會重新讀取設定，若舊憑證已失效，請更新本機設定。
+
+**能一直保留對話嗎？**
+
+每次最多傳 128 則訊息。超過時會回傳 400，客戶端可先整理或縮短歷史。代理不會自動刪除較早的內容。
+
+## 離線測試
+
+安裝依賴後，從專案目錄執行。測試以 HTTPX MockTransport 模擬上游，涵蓋金鑰驗證、並發續期、兩種回應格式、串流取消與錯誤處理。
+
+| 平台 | 命令 |
+|---|---|
+| Windows | `.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v` |
+| Linux / macOS | `.venv/bin/python -B -m unittest discover -s tests -v` |
+
+修改協定時，請同步更新 [輸入驗證](app/conversation.py)、[上游請求](app/client.py) 或 [輸出格式](app/streaming.py) 的相關測試。提交問題時請移除日誌中的憑證與個人資料。
+
+## 免責聲明
+
+本專案由第三方維護，與國家反詐 AI 營運單位及 OpenAI 均無隸屬或背書關係。請只使用獲授權的帳號並遵守上游服務條款。上游可能變更介面、配額或存取政策，本專案無法保證服務持續可用。
+
+## 致謝
+
+感謝 [lfzk550](https://github.com/lfzk550) 建立 [fanzha-ai-proxy](https://github.com/lfzk550/fanzha-ai-proxy)。本 Fork 在原版的文字代理基礎上，重新設計了憑證管理、對話處理與錯誤回報。
